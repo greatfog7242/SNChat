@@ -2,6 +2,17 @@
 
 public class AppSettings
 {
+    /// <summary>
+    /// Which revision of this shape the file on disk was written against, so a
+    /// default that changes meaning can be applied to an existing file once and
+    /// not again.
+    ///
+    /// Absent - and so zero - in every file written before this existed, which
+    /// is exactly the set of files needing the first migration.
+    /// <see cref="SettingsService"/> holds the migrations and the current number.
+    /// </summary>
+    public int Version { get; set; }
+
     public ProviderSettings Providers { get; set; } = new();
     public DefaultParameters Defaults { get; set; } = new();
     public ToolSettings Tools { get; set; } = new();
@@ -277,21 +288,66 @@ public class ProviderSettings
     /// <summary>
     /// How much context Ollama should serve a model with, sent as num_ctx.
     ///
-    /// Zero, the default, sends nothing and lets Ollama size it as it sees fit -
-    /// which is what it did before this existed. The catch is that nothing then
-    /// reports what it settled on: the context meter has to fall back to the
-    /// model's own trained length, which is an upper bound and can be far above
-    /// what is actually being served.
+    /// One figure for every request, and that is the optimisation rather than a
+    /// simplification. The window is fixed when the model is <em>loaded</em>, not
+    /// when it is asked a question, so a request asking for a different size
+    /// means a different runner: Ollama unloads what it has and reads the
+    /// weights off disk again.
     ///
-    /// Setting it makes both ends agree - the request asks for exactly this much
-    /// and the meter measures against exactly this much. It costs memory though:
-    /// the KV cache grows with this number, so too large a value pushes layers
-    /// off the GPU and slows generation badly, or fails to load at all.
+    /// Leaving this at zero sends nothing and lets Ollama size the window per
+    /// request - which it does from the length of that request's prompt. Since
+    /// every turn is a slightly different length, every turn asked for a
+    /// slightly different window, and Ollama's log showed the consequence
+    /// plainly: forty-six chat requests, forty-six model loads, fifteen of them
+    /// explicitly `reason="runner options changed"` with a num_ctx that was never
+    /// the same twice. Each one cost several seconds of reading the weights back
+    /// and threw away the prompt cache, so every turn re-read its own history
+    /// from scratch.
+    ///
+    /// 32768 because that is what fits beside a 27B model at q4 on a 24 GB card,
+    /// and because it is comfortably more than a conversation reaches before
+    /// compaction. It costs memory: the KV cache grows with this number, so too
+    /// large a value pushes layers off the GPU and slows generation badly, or
+    /// fails to load at all. A card smaller than 24 GB wants a smaller model
+    /// rather than a smaller window - see OLLAMA_PERFORMANCE.md.
     ///
     /// Capped at the model's trained length when that is known, since asking for
     /// more than a model was built for does not give it a longer memory.
     /// </summary>
-    public int OllamaContextWindow { get; set; }
+    public int OllamaContextWindow { get; set; } = DefaultContextWindow;
+
+    /// <summary>
+    /// What <see cref="OllamaContextWindow"/> starts at, named because the
+    /// migration in <see cref="SettingsService"/> needs the same figure.
+    /// </summary>
+    public const int DefaultContextWindow = 32768;
+
+    /// <summary>
+    /// How long Ollama keeps the model in memory after answering, sent as
+    /// keep_alive with every request.
+    ///
+    /// Thirty minutes because Ollama's default of five is slightly less than the
+    /// time spent reading one answer before asking the next, so the common case
+    /// was paying a full reload for having thought about the reply. This is also
+    /// why the server-wide OLLAMA_KEEP_ALIVE variable has no effect here: the
+    /// per-request value wins.
+    /// </summary>
+    public string OllamaKeepAlive { get; set; } = "30m";
+
+    /// <summary>
+    /// Whether thinking-capable models may reason before answering.
+    ///
+    /// Off, because reasoning is generated at the same speed as an answer and
+    /// counted against the same window, and nothing here keeps it - the
+    /// deliberation is shown as a progress line while it arrives and then
+    /// discarded. On a 27B that was routinely longer than the reply it preceded,
+    /// which is most of the reason an answer took minutes rather than seconds.
+    ///
+    /// Turn it on for a model whose answers are visibly worse without it. Models
+    /// that cannot think refuse the option outright; the provider discovers that
+    /// by being refused once and carries on without it.
+    /// </summary>
+    public bool OllamaThinking { get; set; } = false;
 
     public string FreeTokenApiKey { get; set; } = string.Empty;
     public string FreeTokenBaseUrl { get; set; } = "https://api.freetoken.ai/v1";

@@ -56,7 +56,15 @@ public partial class SettingsViewModel : ObservableObject
 
     /// <summary>num_ctx for Ollama requests; 0 leaves the sizing to Ollama.</summary>
     [ObservableProperty]
-    private int _ollamaContextWindow;
+    private int _ollamaContextWindow = 32768;
+
+    /// <summary>keep_alive for Ollama requests - how long the model stays loaded.</summary>
+    [ObservableProperty]
+    private string _ollamaKeepAlive = "30m";
+
+    /// <summary>Whether thinking-capable models may reason before answering.</summary>
+    [ObservableProperty]
+    private bool _ollamaThinking;
 
     [ObservableProperty]
     private string _freeTokenApiKey = string.Empty;
@@ -616,6 +624,8 @@ public partial class SettingsViewModel : ObservableObject
             // Provider Settings
             OllamaBaseUrl = settings.Providers.OllamaBaseUrl;
             OllamaContextWindow = settings.Providers.OllamaContextWindow;
+            OllamaKeepAlive = settings.Providers.OllamaKeepAlive;
+            OllamaThinking = settings.Providers.OllamaThinking;
             FreeTokenApiKey = settings.Providers.FreeTokenApiKey;
             FreeTokenBaseUrl = settings.Providers.FreeTokenBaseUrl;
             OpenRouterApiKey = settings.Providers.OpenRouterApiKey;
@@ -703,6 +713,11 @@ public partial class SettingsViewModel : ObservableObject
             // Negatives are meaningless to Ollama and would be sent verbatim;
             // 0 is the "you decide" case and stays as it is.
             settings.Providers.OllamaContextWindow = Math.Max(0, OllamaContextWindow);
+
+            // Blank means "send nothing", which hands the decision back to
+            // Ollama's five-minute default rather than failing the request.
+            settings.Providers.OllamaKeepAlive = OllamaKeepAlive?.Trim() ?? string.Empty;
+            settings.Providers.OllamaThinking = OllamaThinking;
             settings.Providers.FreeTokenApiKey = FreeTokenApiKey;
             settings.Providers.FreeTokenBaseUrl = FreeTokenBaseUrl;
             settings.Providers.OpenRouterApiKey = OpenRouterApiKey;
@@ -834,6 +849,8 @@ public partial class SettingsViewModel : ObservableObject
 
     partial void OnOllamaBaseUrlChanged(string value) => HasUnsavedChanges = true;
     partial void OnOllamaContextWindowChanged(int value) => HasUnsavedChanges = true;
+    partial void OnOllamaKeepAliveChanged(string value) => HasUnsavedChanges = true;
+    partial void OnOllamaThinkingChanged(bool value) => HasUnsavedChanges = true;
     partial void OnFreeTokenApiKeyChanged(string value) => HasUnsavedChanges = true;
     partial void OnFreeTokenBaseUrlChanged(string value) => HasUnsavedChanges = true;
     partial void OnOpenRouterApiKeyChanged(string value) => HasUnsavedChanges = true;

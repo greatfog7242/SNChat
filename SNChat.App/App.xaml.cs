@@ -298,10 +298,18 @@ public partial class App : Application
                 sp.GetRequiredService<ILogger<OllamaProvider>>(),
                 sp.GetRequiredService<IToolRegistry>(),
                 settingsService.GetCachedSettings().Providers.OllamaBaseUrl,
-                // Read per request, not captured, so changing it in Settings
+                // Read per request, not captured, so changing these in Settings
                 // applies without a relaunch. The base URL above is the
                 // exception - it fixes the HttpClient's address.
-                () => settingsService.GetCachedSettings().Providers.OllamaContextWindow);
+                () =>
+                {
+                    var providers = settingsService.GetCachedSettings().Providers;
+
+                    return new OllamaRuntimeOptions(
+                        providers.OllamaContextWindow,
+                        providers.OllamaKeepAlive,
+                        providers.OllamaThinking);
+                });
         });
         services.AddSingleton<FreeTokenProvider>(sp =>
         {

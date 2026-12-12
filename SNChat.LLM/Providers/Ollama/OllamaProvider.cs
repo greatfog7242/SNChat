@@ -1,9 +1,11 @@
-﻿using System.Net.Http.Json;
+﻿using System.Collections.Concurrent;
+using System.Net.Http.Json;
 using System.Runtime.CompilerServices;
 using System.Text;
 using System.Text.Json;
 using Microsoft.Extensions.Logging;
 using SNChat.Core.Models;
+using SNChat.Core.Services;
 using SNChat.Core.Tools;
 using SNChat.LLM.Interfaces;
 using SNChat.LLM.Models;
@@ -11,9 +13,66 @@ using SNChat.LLM.Providers.Base;
 
 namespace SNChat.LLM.Providers.Ollama;
 
+/// <summary>
+/// The Ollama settings that go out with every request, read per request rather
+/// than captured so a change in Settings applies without a relaunch.
+///
+/// All three exist because Ollama takes its settings from two places - the
+/// Modelfile a model was built with, and the options sent with each request -
+/// and the request wins. A Modelfile that sets these is silently overridden, so
+/// this is the only layer that decides them.
+/// </summary>
+/// <param name="ContextWindow">
+/// num_ctx. Zero leaves the sizing to Ollama, which sizes it to each request's
+/// prompt and so reloads the model whenever the prompt length changes.
+/// </param>
+/// <param name="KeepAlive">
+/// keep_alive. How long the model stays resident after answering.
+/// </param>
+/// <param name="Thinking">
+/// Whether a thinking-capable model may reason before it answers.
+/// </param>
+public record OllamaRuntimeOptions(int ContextWindow, string KeepAlive, bool Thinking)
+{
+    /// <summary>
+    /// What the provider uses when nothing is configured - which is the case in
+    /// tests and for any caller that does not pass settings. Matches the
+    /// defaults in ProviderSettings rather than Ollama's own, since Ollama's
+    /// are what the pinned values exist to avoid.
+    /// </summary>
+    public static OllamaRuntimeOptions Default { get; } = new(32768, "30m", Thinking: false);
+}
+
 public class OllamaProvider : BaseLLMProvider
 {
     private readonly IToolRegistry? _toolRegistry;
+
+    /// <summary>
+    /// How little room an answer is given when the prompt has all but filled the
+    /// window. The request is in trouble either way at that point - Ollama
+    /// truncates an over-long prompt silently - but asking for a short answer
+    /// still gets one, where asking for a long one spends the whole time
+    /// shifting the context along to make room.
+    /// </summary>
+    private const int MinimumAnswerRoom = 512;
+
+    /// <summary>
+    /// How much of a model's reasoning is kept while it arrives. Enough for the
+    /// status line to show the tail of it and nothing more, since that is all
+    /// anything reads.
+    /// </summary>
+    private const int ThinkingTailLength = 512;
+
+    /// <summary>
+    /// Models that refused `think: false`. Older Ollama builds and models with no
+    /// reasoning to suppress reject the field outright, so it is discovered by
+    /// being refused once, remembered here, and left out from then on.
+    ///
+    /// Concurrent because this provider is a singleton and a subagent runs its
+    /// own request alongside the conversation that delegated to it.
+    /// </summary>
+    private readonly ConcurrentDictionary<string, bool> _thinkingUnsupported =
+        new(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>
     /// Configurable because Ollama is not always on the machine running this:
@@ -25,26 +84,27 @@ public class OllamaProvider : BaseLLMProvider
     public override string Name => "Ollama";
 
     /// <summary>
-    /// The configured num_ctx, read per request rather than captured, because
-    /// this provider is a singleton built at startup - capturing it would mean a
-    /// change in Settings did nothing until the app was relaunched. Returns 0
-    /// when unset, which leaves Ollama to size the context itself.
+    /// The configured options, read per request rather than captured, because
+    /// this provider is a singleton built at startup - capturing them would mean
+    /// a change in Settings did nothing until the app was relaunched.
     /// </summary>
-    private readonly Func<int> _configuredContextWindow;
+    private readonly Func<OllamaRuntimeOptions> _options;
 
     public OllamaProvider(
         HttpClient httpClient,
         ILogger<OllamaProvider> logger,
         IToolRegistry? toolRegistry = null,
         string? baseUrl = null,
-        Func<int>? configuredContextWindow = null)
+        Func<OllamaRuntimeOptions>? options = null)
         : base(httpClient, logger)
     {
         BaseUrl = string.IsNullOrWhiteSpace(baseUrl) ? "http://localhost:11434" : baseUrl.TrimEnd('/');
         httpClient.BaseAddress = new Uri(BaseUrl);
         _toolRegistry = toolRegistry;
-        _configuredContextWindow = configuredContextWindow ?? (() => 0);
+        _options = options ?? (() => OllamaRuntimeOptions.Default);
     }
+
+    private int ConfiguredContextWindow() => _options().ContextWindow;
 
     /// <summary>
     /// The window a request will actually get: what was configured, but never
@@ -77,7 +137,7 @@ public class OllamaProvider : BaseLLMProvider
                 response.Models.Select(async m => (m.Name, Length: await GetContextLengthAsync(m.Name))));
 
             var byModel = contextLengths.ToDictionary(x => x.Name, x => x.Length);
-            var configured = _configuredContextWindow();
+            var configured = ConfiguredContextWindow();
 
             return response.Models.Select(m => new Model
             {
@@ -156,6 +216,21 @@ public class OllamaProvider : BaseLLMProvider
 
         return fullResponse.ToString();
     }
+
+    /// <summary>
+    /// Whether an Ollama error is it rejecting `think`, rather than anything that
+    /// retrying would not fix.
+    ///
+    /// The refusal reads along the lines of `"gemma3:27b" does not support
+    /// thinking`. Matched on the word rather than the whole sentence because the
+    /// wording has changed between Ollama versions, and no other failure
+    /// mentions thinking at all - a model that is missing, a server that is
+    /// down and a malformed request all say something else entirely.
+    /// </summary>
+    private static bool LooksLikeThinkingRefusal(string error) =>
+        error.Contains("thinking", StringComparison.OrdinalIgnoreCase)
+        || (error.Contains("think", StringComparison.OrdinalIgnoreCase)
+            && error.Contains("field", StringComparison.OrdinalIgnoreCase));
 
     /// <summary>
     /// Pulls the human-readable message out of an Ollama error body such as
@@ -343,6 +418,25 @@ public class OllamaProvider : BaseLLMProvider
         if (errorMessage != null)
         {
             response?.Dispose();
+
+            // A model that cannot be told not to think says so, and the whole
+            // request fails on an option it never needed. Remember the refusal
+            // against this model and ask again without it, once.
+            if (ollamaRequest.Think == false && LooksLikeThinkingRefusal(errorMessage))
+            {
+                _thinkingUnsupported[ollamaRequest.Model] = true;
+                Logger.LogInformation(
+                    "{Model} will not take think:false ({Error}); sending without it from now on",
+                    ollamaRequest.Model, errorMessage);
+
+                ollamaRequest.Think = null;
+
+                await foreach (var item in SendOnceAsync(ollamaRequest, cancellationToken))
+                    yield return item;
+
+                yield break;
+            }
+
             yield return new StreamItem
             {
                 Chunk = new StreamChunk { Content = $"⚠️ {errorMessage}", IsFinal = true }
@@ -357,8 +451,15 @@ public class OllamaProvider : BaseLLMProvider
 
             // Thinking arrives a few characters at a time. Showing each fragment
             // on its own would just flicker, so it accumulates here and the
-            // status line shows the tail of the reasoning so far.
+            // status line shows the tail of the reasoning so far. Only the tail
+            // is kept: Summarize reads the last few dozen characters, and
+            // re-flattening the whole of a long model's reasoning on every
+            // fragment that arrived cost more than generating it.
             var thinking = new StringBuilder();
+
+            // How much deliberation there was, which the tail alone no longer
+            // says. Zero on the log line below is the sign that think:false took.
+            var thinkingLength = 0;
 
             // Reads until ReadLineAsync returns null rather than testing
             // EndOfStream, which is synchronous: it blocks on the socket to
@@ -404,7 +505,12 @@ public class OllamaProvider : BaseLLMProvider
                 // usually carries no content at all.
                 if (!string.IsNullOrEmpty(chunk.Message?.Thinking))
                 {
+                    thinkingLength += chunk.Message.Thinking.Length;
                     thinking.Append(chunk.Message.Thinking);
+
+                    if (thinking.Length > ThinkingTailLength)
+                        thinking.Remove(0, thinking.Length - ThinkingTailLength);
+
                     yield return new StreamItem
                     {
                         Chunk = new StreamChunk
@@ -431,9 +537,56 @@ public class OllamaProvider : BaseLLMProvider
                 };
 
                 if (chunk.Done)
+                {
+                    LogCallCost(ollamaRequest, chunk, thinkingLength);
                     break;
+                }
             }
         }
+    }
+
+    /// <summary>
+    /// One line per call saying what it cost, because "why did that take twenty
+    /// seconds" has several completely different answers that are
+    /// indistinguishable from the outside.
+    ///
+    /// Read it in this order. <c>loading</c> above about a second means the model
+    /// was not resident and the weights were read off disk again; with num_ctx
+    /// pinned that should happen only on the first call of a session, and a
+    /// figure that keeps reappearing means something else is competing for the
+    /// GPU or that keep_alive is being cut short. The prompt rate against the
+    /// written rate says which half of the turn the time went on - prompt
+    /// processing runs at hundreds or thousands of tokens a second and
+    /// generation at tens, so a slow turn with a small prompt is a long answer
+    /// and nothing else. And <c>deliberation</c> should be zero unless thinking
+    /// was asked for: anything else means the model wrote its reasoning into the
+    /// answer regardless, or that think:false was refused - the refusal is
+    /// logged just above.
+    /// </summary>
+    private void LogCallCost(OllamaChatRequest request, OllamaChatResponse done, int thinkingLength)
+    {
+        static double Seconds(long? nanoseconds) => (nanoseconds ?? 0) / 1_000_000_000.0;
+
+        static double Rate(int? tokens, long? nanoseconds) =>
+            nanoseconds is > 0 && tokens is > 0 ? tokens.Value / Seconds(nanoseconds) : 0;
+
+        Logger.LogInformation(
+            "Ollama {Model} answered in {Total:0.0}s: {Load:0.0}s loading, " +
+            "{PromptTokens} prompt token(s) read at {PromptRate:0}/s, " +
+            "{WrittenTokens} written at {WriteRate:0}/s. " +
+            "num_ctx {NumCtx}, num_predict {NumPredict}, thinking {Thinking}, " +
+            "{Deliberation} character(s) of deliberation.",
+            request.Model,
+            Seconds(done.TotalDuration),
+            Seconds(done.LoadDuration),
+            done.PromptEvalCount ?? 0,
+            Rate(done.PromptEvalCount, done.PromptEvalDuration),
+            done.EvalCount ?? 0,
+            Rate(done.EvalCount, done.EvalDuration),
+            request.Options?.NumCtx?.ToString() ?? "unset",
+            request.Options?.NumPredict?.ToString() ?? "unset",
+            request.Think == false ? "off" : "left to the model",
+            thinkingLength);
     }
 
     /// <summary>
@@ -525,11 +678,36 @@ public class OllamaProvider : BaseLLMProvider
             });
         }
 
+        var options = _options();
+
+        // Negative is meaningless to Ollama and would be sent verbatim; zero is
+        // the "you decide" case and stays as it is.
+        var window = Math.Max(options.ContextWindow, 0);
+        var promptEstimate = EstimatePromptTokens(request);
+
+        if (window > 0 && window - promptEstimate < MinimumAnswerRoom)
+        {
+            // Worth saying out loud, because Ollama's answer to an over-long
+            // prompt is to truncate it silently - and an answer about the first
+            // part of a question reads exactly like an answer about all of it.
+            Logger.LogWarning(
+                "A request estimated {Estimated} tokens of context against a window of {Window}. " +
+                "The end of it will not be read. Compact the conversation, turn off some tools, " +
+                "or raise the context window in Settings.",
+                promptEstimate, window);
+        }
+
         return new OllamaChatRequest
         {
             Model = request.Model,
             Messages = messages,
             Stream = true,
+            KeepAlive = string.IsNullOrWhiteSpace(options.KeepAlive) ? null : options.KeepAlive,
+            // Only ever false or absent: a model that cannot think rejects the
+            // field, and one left to itself thinks anyway.
+            Think = options.Thinking || _thinkingUnsupported.ContainsKey(request.Model)
+                ? null
+                : false,
             // Omitted entirely when no tools are enabled, so ordinary chats do
             // not pay the extra prompt tokens for tool definitions.
             Tools = request.Tools.Count > 0
@@ -538,11 +716,14 @@ public class OllamaProvider : BaseLLMProvider
             Options = new OllamaOptions
             {
                 Temperature = request.Parameters.Temperature,
-                NumPredict = request.Parameters.MaxTokens,
-                // Left out when unset so Ollama keeps choosing for itself; the
-                // model's own cap is not applied here because that would need a
-                // second round trip per request just to look it up.
-                NumCtx = _configuredContextWindow() is > 0 and var numCtx ? numCtx : null,
+                NumPredict = CapAnswerToWindow(request.Parameters.MaxTokens, window, promptEstimate),
+                // One figure for every request. Sizing it per request is what
+                // makes Ollama reload the model between turns - see
+                // ProviderSettings.OllamaContextWindow. Left out only when
+                // deliberately set to zero, which hands the sizing back to
+                // Ollama; the model's own cap is not applied here because that
+                // would need a second round trip per request just to look it up.
+                NumCtx = window > 0 ? window : null,
                 TopP = request.Parameters.TopP,
                 FrequencyPenalty = request.Parameters.FrequencyPenalty,
                 PresencePenalty = request.Parameters.PresencePenalty,
@@ -550,6 +731,51 @@ public class OllamaProvider : BaseLLMProvider
             }
         };
     }
+
+    /// <summary>
+    /// How long an answer may be, given what the prompt has already spent.
+    ///
+    /// num_predict and num_ctx are counted against the same window, so asking
+    /// for more answer than the window has left does not get a longer answer -
+    /// it gets generation that runs past the end of the context and has to keep
+    /// shifting it along, re-reading as it goes. One logged reply before this
+    /// existed ran to its full 32768-token allowance over fifty-two minutes
+    /// against a window of about five thousand.
+    ///
+    /// Unset - zero or less - stays unset, leaving the length to Ollama. An
+    /// unknown window leaves the request alone too, since there is nothing to
+    /// measure the answer against.
+    /// </summary>
+    public static int? CapAnswerToWindow(int requested, int window, int promptEstimate)
+    {
+        if (requested <= 0)
+            return null;
+
+        if (window <= 0)
+            return requested;
+
+        // Never below the floor: a prompt that has already filled the window is
+        // in trouble regardless, and a short answer is more use than a long one
+        // spent shifting context.
+        var headroom = Math.Max(window - promptEstimate, MinimumAnswerRoom);
+
+        return Math.Min(requested, headroom);
+    }
+
+    /// <summary>
+    /// Roughly what the prompt will cost, for the answer cap and the truncation
+    /// warning above.
+    ///
+    /// Deliberately crude, and the same estimator the context meter uses, so the
+    /// two agree. It reads low on Chinese and on code, both of which run denser
+    /// than the four-characters-to-a-token it assumes, and it does not count
+    /// image attachments at all - so this is a guard against a wildly
+    /// over-committed answer rather than a budget to the token.
+    /// </summary>
+    private static int EstimatePromptTokens(GenerateRequest request) =>
+        TokenEstimator.Estimate(request.SystemPrompt)
+        + TokenEstimator.Estimate(request.Messages)
+        + TokenEstimator.EstimateTools(request.Tools);
 
     /// <summary>
     /// Reads any image attachments and base64-encodes them for vision models.

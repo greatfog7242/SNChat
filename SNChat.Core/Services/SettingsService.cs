@@ -21,6 +21,13 @@ public class SettingsService
         WriteIndented = true
     };
 
+    /// <summary>
+    /// The shape the code expects. A file carrying less than this is brought up
+    /// to it by <see cref="Migrate"/> on load; one carrying more was written by a
+    /// newer build and is left alone.
+    /// </summary>
+    private const int CurrentVersion = 1;
+
     private readonly string _settingsPath;
     private AppSettings? _cachedSettings;
 
@@ -39,7 +46,7 @@ public class SettingsService
 
         if (!File.Exists(_settingsPath))
         {
-            _cachedSettings = new AppSettings();
+            _cachedSettings = new AppSettings { Version = CurrentVersion };
             await SaveSettingsAsync(_cachedSettings);
             return _cachedSettings;
         }
@@ -47,15 +54,49 @@ public class SettingsService
         try
         {
             var json = await File.ReadAllTextAsync(_settingsPath);
-            _cachedSettings = JsonSerializer.Deserialize<AppSettings>(json, ReadOptions)
+            var settings = JsonSerializer.Deserialize<AppSettings>(json, ReadOptions)
                 ?? new AppSettings();
+
+            if (Migrate(settings))
+            {
+                await SaveSettingsAsync(settings);
+                return settings;
+            }
+
+            _cachedSettings = settings;
             return _cachedSettings;
         }
         catch
         {
-            _cachedSettings = new AppSettings();
+            _cachedSettings = new AppSettings { Version = CurrentVersion };
             return _cachedSettings;
         }
+    }
+
+    /// <summary>
+    /// Brings an older file up to the current shape, for the cases where a
+    /// default did not merely change but changed meaning. Returns whether
+    /// anything was altered, which is when the file is worth rewriting.
+    ///
+    /// Only runs once per revision, which is the point of the version number: a
+    /// value the user has deliberately chosen since should survive, even when it
+    /// happens to equal the old default.
+    /// </summary>
+    private static bool Migrate(AppSettings settings)
+    {
+        if (settings.Version >= CurrentVersion)
+            return false;
+
+        // Version 1 pinned the Ollama context window. Zero used to be the
+        // default and means "you decide", which turned out to make Ollama size
+        // the window to each prompt and reload the model on nearly every turn -
+        // see OLLAMA_PERFORMANCE.md. Anyone who still wants that can set it back,
+        // and this will not overwrite it a second time.
+        if (settings.Providers.OllamaContextWindow == 0)
+            settings.Providers.OllamaContextWindow = ProviderSettings.DefaultContextWindow;
+
+        settings.Version = CurrentVersion;
+        return true;
     }
 
     public async Task SaveSettingsAsync(AppSettings settings)

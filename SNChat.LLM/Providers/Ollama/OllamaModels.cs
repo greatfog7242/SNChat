@@ -18,6 +18,27 @@ public class OllamaChatRequest
     [JsonPropertyName("options")]
     public OllamaOptions? Options { get; set; }
 
+    /// <summary>
+    /// How long Ollama holds the model in memory after answering. Sent per
+    /// request because the request value beats the server's OLLAMA_KEEP_ALIVE,
+    /// and because the default of five minutes is shorter than the pause between
+    /// two questions - which cost a full reload of the weights each time.
+    /// </summary>
+    [JsonPropertyName("keep_alive")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? KeepAlive { get; set; }
+
+    /// <summary>
+    /// Whether a thinking-capable model should reason before answering.
+    ///
+    /// Omitted rather than sent as true when thinking is wanted, because a model
+    /// that cannot think rejects the field outright and the default is to think
+    /// anyway. So this is only ever false, or absent.
+    /// </summary>
+    [JsonPropertyName("think")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public bool? Think { get; set; }
+
     [JsonPropertyName("tools")]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public List<OllamaTool>? Tools { get; set; }
@@ -153,11 +174,29 @@ public class OllamaChatResponse
     [JsonPropertyName("total_duration")]
     public long? TotalDuration { get; set; }
 
+    /// <summary>
+    /// Nanoseconds spent getting the model into memory. Read because it is the
+    /// one number that separates the three completely different answers to "why
+    /// did that take twenty seconds": anything above about a second means the
+    /// model was not resident and the weights were read off disk again. With
+    /// num_ctx pinned that should be zero on all but the first call of a session.
+    /// </summary>
+    [JsonPropertyName("load_duration")]
+    public long? LoadDuration { get; set; }
+
     [JsonPropertyName("prompt_eval_count")]
     public int? PromptEvalCount { get; set; }
 
+    /// <summary>Nanoseconds spent reading the prompt, which gives its rate.</summary>
+    [JsonPropertyName("prompt_eval_duration")]
+    public long? PromptEvalDuration { get; set; }
+
     [JsonPropertyName("eval_count")]
     public int? EvalCount { get; set; }
+
+    /// <summary>Nanoseconds spent writing the answer, which gives its rate.</summary>
+    [JsonPropertyName("eval_duration")]
+    public long? EvalDuration { get; set; }
 }
 
 // Ollama Models List Response

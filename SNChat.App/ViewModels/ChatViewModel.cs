@@ -1,5 +1,7 @@
 ﻿using System.Collections.ObjectModel;
+using System.Diagnostics;
 using System.IO;
+using System.Text;
 using System.Windows;
 using System.Windows.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
@@ -18,6 +20,14 @@ namespace SNChat.App.ViewModels;
 
 public partial class ChatViewModel : ObservableObject
 {
+    /// <summary>
+    /// How often a streaming reply is redrawn, in milliseconds. Ten times a
+    /// second still reads as live typing, while each redraw re-parses the whole
+    /// answer and rebuilds the message card's document - which at a local
+    /// model's hundred-plus tokens a second was the slowest thing in the app.
+    /// </summary>
+    private const int RenderIntervalMs = 100;
+
     private readonly ILLMProviderFactory _providerFactory;
     private readonly IStorageService _storageService;
     private readonly IToolRegistry _toolRegistry;
@@ -1292,6 +1302,22 @@ public partial class ChatViewModel : ObservableObject
         // that ran out of budget from one that simply said nothing.
         int? completionTokens = null;
 
+        // The reply as it arrives. Accumulated here rather than by appending to
+        // StreamingContent, which allocated a fresh copy of the whole answer per
+        // token.
+        var answer = new StringBuilder();
+        var sinceRender = Stopwatch.StartNew();
+
+        // Puts what has arrived so far on screen. Called on a timer while the
+        // reply streams and once more when it finishes, so the last few tokens
+        // are never left unshown.
+        void ShowAnswerSoFar()
+        {
+            StreamingContent = answer.ToString();
+            assistantMessage.Content = StreamingContent;
+            sinceRender.Restart();
+        }
+
         try
         {
             var defaults = _settingsService.GetCachedSettings().Defaults;
@@ -1348,8 +1374,17 @@ public partial class ChatViewModel : ObservableObject
                 if (!string.IsNullOrEmpty(chunk.Content))
                 {
                     StatusMessage = string.Empty;
-                    StreamingContent += chunk.Content;
-                    assistantMessage.Content = StreamingContent;
+                    answer.Append(chunk.Content);
+
+                    // Shown a few times a second rather than on every token.
+                    // Assigning Content raises a change notification, and the
+                    // message card binds it to a MarkdownViewer that re-parses
+                    // the whole answer and rebuilds its entire document each
+                    // time - so at a hundred-odd tokens a second the window
+                    // spent longer re-rendering the reply than the model spent
+                    // writing it, and got slower the longer the reply ran.
+                    if (sinceRender.ElapsedMilliseconds >= RenderIntervalMs)
+                        ShowAnswerSoFar();
                 }
 
                 if (chunk.IsFinal && chunk.Metadata != null)
@@ -1401,6 +1436,9 @@ public partial class ChatViewModel : ObservableObject
                 }
             }
 
+            // Whatever the throttle above was still holding back.
+            ShowAnswerSoFar();
+
             // A reasoning model streams its thinking separately from its answer,
             // and thinking is shown as status rather than kept. So a model that
             // spends its whole token budget reasoning finishes with nothing to
@@ -1435,7 +1473,9 @@ public partial class ChatViewModel : ObservableObject
         }
         catch (OperationCanceledException)
         {
-            assistantMessage.Content = StreamingContent + "\n\n[Cancelled by user]";
+            // Keeps whatever had arrived but not yet been shown, so stopping a
+            // reply does not throw away its last few words.
+            assistantMessage.Content = answer + "\n\n[Cancelled by user]";
             _lastTurnCancelled = true;
             _logger.LogInformation("Response generation was cancelled");
         }
