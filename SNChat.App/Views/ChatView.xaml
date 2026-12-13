@@ -511,6 +511,64 @@
                                   ToolTip="Enable tools like web search for the model"
                                   IsEnabled="{Binding IsStreaming, Converter={StaticResource InverseBooleanConverter}}"/>
 
+                        <!-- Which tool groups this conversation carries. A
+                             button rather than a row of checkboxes because the
+                             list grows with every MCP server connected, and the
+                             cost per group is what the choice turns on - so each
+                             row has to have room to state it. -->
+                        <ToggleButton x:Name="ToolGroupsButton"
+                                      Content="{Binding ToolSummary}"
+                                      VerticalAlignment="Center"
+                                      Margin="6,0,0,0"
+                                      Padding="6,2"
+                                      FontSize="11"
+                                      ToolTip="Choose which tools this conversation sends to the model"
+                                      IsEnabled="{Binding IsStreaming, Converter={StaticResource InverseBooleanConverter}}"/>
+
+                        <Popup IsOpen="{Binding IsChecked, ElementName=ToolGroupsButton, Mode=TwoWay}"
+                               PlacementTarget="{Binding ElementName=ToolGroupsButton}"
+                               Placement="Top"
+                               StaysOpen="False"
+                               AllowsTransparency="True">
+                            <Border Background="White"
+                                    BorderBrush="#CCCCCC"
+                                    BorderThickness="1"
+                                    CornerRadius="4"
+                                    Padding="10"
+                                    MaxWidth="320">
+                                <Border.Effect>
+                                    <DropShadowEffect BlurRadius="8" ShadowDepth="1" Opacity="0.2"/>
+                                </Border.Effect>
+
+                                <StackPanel>
+                                    <TextBlock Text="Tools for this conversation"
+                                               FontWeight="SemiBold"
+                                               Margin="0,0,0,2"/>
+                                    <TextBlock TextWrapping="Wrap"
+                                               FontSize="10"
+                                               Foreground="#666666"
+                                               Margin="0,0,0,8"
+                                               Text="Every group ticked is sent with every message, whether it is used or not. On a local model that is context the conversation itself could have had."/>
+
+                                    <ItemsControl ItemsSource="{Binding ToolGroupChoices}">
+                                        <ItemsControl.ItemTemplate>
+                                            <DataTemplate>
+                                                <CheckBox IsChecked="{Binding IsEnabled}"
+                                                          Margin="0,3">
+                                                    <StackPanel>
+                                                        <TextBlock Text="{Binding Name}"/>
+                                                        <TextBlock Text="{Binding Summary}"
+                                                                   FontSize="10"
+                                                                   Foreground="#888888"/>
+                                                    </StackPanel>
+                                                </CheckBox>
+                                            </DataTemplate>
+                                        </ItemsControl.ItemTemplate>
+                                    </ItemsControl>
+                                </StackPanel>
+                            </Border>
+                        </Popup>
+
                         <!-- Where an automatic run has got to, or why it stopped.
                              Shown beside the other status because a run that has
                              stopped needs to say so as loudly as one in progress. -->

@@ -79,13 +79,6 @@ public partial class ChatViewModel : ObservableObject
     private int _requestedMessageCount;
 
     /// <summary>
-    /// What the tool definitions cost, worked out once. Serializing nineteen
-    /// MCP schemas is far too much to redo on every keystroke, and the registry
-    /// is fixed once the servers have connected at startup.
-    /// </summary>
-    private int? _toolTokens;
-
-    /// <summary>
     /// False while the constructor is restoring the previous session, so that
     /// restoring a selection is not itself recorded as a new one.
     /// </summary>
@@ -255,13 +248,115 @@ public partial class ChatViewModel : ObservableObject
             : string.Empty;
     }
 
-    private int ToolTokens => _toolTokens ??= TokenEstimator.EstimateTools(_toolRegistry.GetTools());
+    /// <summary>
+    /// What the groups this conversation carries add to every request. Summed
+    /// from the groups rather than from the whole registry, which is the point
+    /// of choosing them: with every MCP server ticked this is thirteen to
+    /// twenty-seven thousand tokens, most of a local model's window, spent
+    /// before anyone has typed.
+    /// </summary>
+    private int ToolTokens => ToolGroupChoices
+        .Where(g => g.IsEnabled)
+        .Sum(g => g.EstimatedTokens);
+
+    /// <summary>
+    /// The groups available, each with the tick that decides whether this
+    /// conversation carries it.
+    /// </summary>
+    public ObservableCollection<ToolGroupChoice> ToolGroupChoices { get; } = new();
+
+    /// <summary>
+    /// What the Tools button says: how much of the window is going on tool
+    /// definitions before the conversation starts.
+    /// </summary>
+    public string ToolSummary
+    {
+        get
+        {
+            if (!WebSearchEnabled)
+                return "Tools off";
+
+            var groups = ToolGroupChoices.Where(g => g.IsEnabled).ToList();
+
+            if (groups.Count == 0)
+                return "No tools";
+
+            return $"{groups.Sum(g => g.ToolCount)} tools · {Abbreviate(ToolTokens)}";
+        }
+    }
+
+    /// <summary>
+    /// The names a request is built from. Taken from the ticks rather than from
+    /// the conversation, which is only where they are stored between sessions.
+    /// </summary>
+    private List<string> EnabledToolGroups() => ToolGroupChoices
+        .Where(g => g.IsEnabled)
+        .Select(g => g.Name)
+        .ToList();
+
+    /// <summary>
+    /// Fills the picker for a conversation. Anything the conversation names is
+    /// ticked; a conversation that names nothing - a new one, or one saved
+    /// before tools were chosen per conversation - gets the built-in groups plus
+    /// whatever Settings asks for by default, which is deliberately not all of
+    /// them.
+    ///
+    /// One consequence worth knowing: unticking every group reads the same as
+    /// never having chosen, so reopening such a conversation brings the built-in
+    /// groups back. The Tools switch is the way to send none, and it says so on
+    /// the button. Distinguishing the two would mean storing "chosen nothing"
+    /// separately from "chosen nothing yet", which is machinery for a case the
+    /// switch beside it already covers.
+    /// </summary>
+    private void BuildToolGroupChoices(IReadOnlyCollection<string>? chosen)
+    {
+        var defaults = _settingsService.GetCachedSettings().Tools.DefaultToolGroups;
+
+        ToolGroupChoices.Clear();
+
+        foreach (var group in _toolRegistry.GetGroups())
+        {
+            var enabled = chosen is { Count: > 0 }
+                ? chosen.Contains(group.Name, StringComparer.OrdinalIgnoreCase)
+                : group.IsBuiltIn || defaults.Contains(group.Name, StringComparer.OrdinalIgnoreCase);
+
+            ToolGroupChoices.Add(new ToolGroupChoice(group, enabled, OnToolGroupsChanged));
+        }
+
+        NotifyToolSelectionChanged();
+    }
+
+    /// <summary>
+    /// A tick changed: the prompt this conversation sends is now different, so
+    /// the meter is restated and the choice saved with the conversation.
+    /// </summary>
+    private void OnToolGroupsChanged()
+    {
+        if (CurrentConversation == null)
+            return;
+
+        CurrentConversation.ToolGroups = EnabledToolGroups();
+        NotifyToolSelectionChanged();
+
+        // Only written once there is a conversation worth writing. Ticking a
+        // group before saying anything would otherwise leave an empty "New
+        // Conversation" in the sidebar; the choice is already on the object, so
+        // it goes to disk with the first message either way.
+        if (CurrentConversation.Messages.Count > 0)
+            _ = SaveConversationAsync();
+    }
+
+    private void NotifyToolSelectionChanged()
+    {
+        OnPropertyChanged(nameof(ToolSummary));
+        UpdateContextUsage();
+    }
 
     /// <summary>
     /// Turning tools off takes their definitions out of the prompt, which on a
     /// large MCP setup is most of it.
     /// </summary>
-    partial void OnWebSearchEnabledChanged(bool value) => UpdateContextUsage();
+    partial void OnWebSearchEnabledChanged(bool value) => NotifyToolSelectionChanged();
 
     /// <summary>"512", "5.1k", "128k" - short enough to sit in the input bar.</summary>
     private static string Abbreviate(int tokens) => tokens switch
@@ -1167,11 +1262,34 @@ public partial class ChatViewModel : ObservableObject
 
         var window = ContextWindowTokens;
         var live = ContextMeter.LiveMessages(CurrentConversation?.Messages ?? new List<Message>());
+
+        // Counting the tool definitions, as the meter does. The two used to
+        // disagree - the gauge said one thing and the thing acting on it
+        // measured another - and the definitions are the larger term of the two
+        // on any sizeable MCP setup.
         var usage = ContextMeter.Measure(
-            live, BuildSystemPrompt(), window, _measuredPromptTokens, _measuredThrough);
+            live, BuildSystemPrompt(), window, _measuredPromptTokens, _measuredThrough,
+            toolTokens: WebSearchEnabled ? ToolTokens : 0);
 
         if (!usage.HasReached(context.CompactThresholdPercent))
             return;
+
+        // Compacting only ever removes messages, so there has to be something to
+        // remove: it folds away everything but the most recent few, and below
+        // that there is nothing it can free. Without this a conversation whose
+        // window is full of tool definitions rather than history would compact
+        // on its first exchange, achieve nothing, and do it again next turn -
+        // the same needless compaction the hardcoded 4096-token window used to
+        // cause, arrived at from the other direction.
+        if (live.Count <= context.KeepRecentMessages + 1)
+        {
+            _logger.LogInformation(
+                "Context is at {Percent}% of {Window} tokens, but {Count} message(s) is too few to " +
+                "compact - the prompt is mostly tool definitions or the system prompt, not history",
+                usage.Percent, window, live.Count);
+
+            return;
+        }
 
         _logger.LogInformation(
             "Context is at {Percent}% of {Window} tokens, past the {Threshold}% threshold; compacting",
@@ -1261,12 +1379,20 @@ public partial class ChatViewModel : ObservableObject
             // chat mid-task is usually still the same task.
             SystemPrompt = SystemPrompt,
             TemplateName = ActiveTemplateName,
+            // Carried over for the same reason again: a new chat on the same
+            // task wants the same tools, and re-ticking them every time would
+            // be the kind of chore that gets skipped until a reply is wrong.
+            // Empty on the very first conversation of a session, which takes
+            // the defaults instead.
+            ToolGroups = EnabledToolGroups(),
             Metadata = new ConversationMetadata
             {
                 ModelName = CurrentModel,
                 Provider = CurrentProviderName
             }
         };
+
+        BuildToolGroupChoices(CurrentConversation.ToolGroups);
 
         Messages.Clear();
         StreamingContent = string.Empty;
@@ -1341,8 +1467,11 @@ public partial class ChatViewModel : ObservableObject
                 },
                 SystemPrompt = BuildSystemPrompt() is { Length: > 0 } prompt ? prompt : null,
                 CancellationToken = _cancellationTokenSource.Token,
+                // Only the groups this conversation carries. Sending all of them
+                // put thirteen to twenty-seven thousand tokens of definitions in
+                // front of every question, whatever the question was about.
                 Tools = WebSearchEnabled
-                    ? _toolRegistry.GetTools()
+                    ? _toolRegistry.GetTools(EnabledToolGroups())
                     : Array.Empty<ITool>(),
                 MaxToolIterations = _settingsService.GetCachedSettings().Tools.MaxToolIterations
             };
@@ -1569,6 +1698,10 @@ public partial class ChatViewModel : ObservableObject
         SystemPrompt = conversation.SystemPrompt;
         ActiveTemplateName = conversation.TemplateName;
         OnPropertyChanged(nameof(HasSystemPrompt));
+
+        // And the tools it was being held under, for the same reason: reopening
+        // a conversation should not quietly change what the model can do.
+        BuildToolGroupChoices(conversation.ToolGroups);
 
         _logger.LogInformation("Loaded conversation: {Title} with {Count} messages",
             conversation.Title, conversation.Messages.Count);

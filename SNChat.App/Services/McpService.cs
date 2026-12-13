@@ -282,7 +282,13 @@ public class McpService : IDisposable
                         continue;
                     }
 
-                    _toolRegistry.Register(adapter);
+                    // Grouped under the server's own configured name, so the
+                    // tool picker lists something the user recognises - and so a
+                    // conversation that needs no browser does not pay for
+                    // nineteen browser tool definitions. Never built-in: a
+                    // server's definitions are the expensive ones, and a new
+                    // conversation starts without them.
+                    _toolRegistry.Register(adapter, config.Name, builtIn: false);
                     registeredCount++;
 
                     _logger.LogDebug("Registered MCP tool: {ToolName} from {Server}",

@@ -438,6 +438,19 @@ public class ToolSettings
     /// </summary>
     public bool EnabledByDefault { get; set; } = true;
 
+    /// <summary>
+    /// Tool groups a new conversation starts with, on top of the built-in ones -
+    /// which it always starts with, being few and briefly described. The
+    /// ToolGroups class explains the split.
+    ///
+    /// Empty by default, so a new conversation carries none of the MCP servers'
+    /// definitions until it asks for them. That is the whole point: with all of
+    /// them on, a new conversation begins having already spent most of a local
+    /// model's context window on tools the question may not need. Name a server
+    /// here - exactly as it is named in the picker - to have it on from the start.
+    /// </summary>
+    public List<string> DefaultToolGroups { get; set; } = new();
+
     /// <summary>One of <see cref="ImageSourcePreference"/>.</summary>
     public string ImageSource { get; set; } = ImageSourcePreference.Auto;
 

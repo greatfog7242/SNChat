@@ -501,7 +501,10 @@ public class OpenRouterProviderTests
         }
 
         public IReadOnlyList<ITool> GetTools() => new List<ITool>();
+        public IReadOnlyList<ITool> GetTools(IReadOnlyCollection<string> groups) => new List<ITool>();
+        public IReadOnlyList<ToolGroup> GetGroups() => new List<ToolGroup>();
         public ITool? GetTool(string name) => null;
         public void Register(ITool tool) { }
+        public void Register(ITool tool, string group, bool builtIn = true) { }
     }
 }

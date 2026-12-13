@@ -220,12 +220,12 @@ public partial class App : Application
             // Without it the model has no way to find a picture and answers
             // anyway - inventing Wikimedia URLs that are correctly formed and
             // point at nothing. Nothing else here can search for an image.
-            registry.Register(sp.GetRequiredService<ImageSearchTool>());
+            registry.Register(sp.GetRequiredService<ImageSearchTool>(), ToolGroups.Images);
 
             // Always available: it reads only this app's own log and can act on
             // nothing, and it is how the assistant finds out why one of its own
             // calls was refused.
-            registry.Register(sp.GetRequiredService<ReadAppLogTool>());
+            registry.Register(sp.GetRequiredService<ReadAppLogTool>(), ToolGroups.Diagnostics);
 
             // Delegation, offered only when there is somebody to delegate to.
             // Its description lists the available agents, so registering it with
@@ -234,7 +234,7 @@ public partial class App : Application
             agents.SeedDefaultsOnFirstRun();
 
             if (agents.HasAny())
-                registry.Register(sp.GetRequiredService<RunSubagentTool>());
+                registry.Register(sp.GetRequiredService<RunSubagentTool>(), ToolGroups.Delegation);
 
             // Skills are offered only when at least one template is marked
             // invocable. Two tool definitions are sent on every request, so
@@ -242,8 +242,8 @@ public partial class App : Application
             // an empty answer.
             if (sp.GetRequiredService<TemplateService>().HasInvocableTemplates())
             {
-                registry.Register(sp.GetRequiredService<ListSkillsTool>());
-                registry.Register(sp.GetRequiredService<UseSkillTool>());
+                registry.Register(sp.GetRequiredService<ListSkillsTool>(), ToolGroups.Skills);
+                registry.Register(sp.GetRequiredService<UseSkillTool>(), ToolGroups.Skills);
             }
 
             // Build tools are registered only once there is somewhere they may
@@ -260,25 +260,25 @@ public partial class App : Application
 
             if (hasSomewhereToWork)
             {
-                registry.Register(sp.GetRequiredService<ListProjectsTool>());
-                registry.Register(sp.GetRequiredService<BuildProjectTool>());
+                registry.Register(sp.GetRequiredService<ListProjectsTool>(), ToolGroups.Build);
+                registry.Register(sp.GetRequiredService<BuildProjectTool>(), ToolGroups.Build);
 
                 if (buildTools.AllowTests)
-                    registry.Register(sp.GetRequiredService<RunTestsTool>());
+                    registry.Register(sp.GetRequiredService<RunTestsTool>(), ToolGroups.Build);
 
                 if (buildTools.AllowRun)
-                    registry.Register(sp.GetRequiredService<RunProgramTool>());
+                    registry.Register(sp.GetRequiredService<RunProgramTool>(), ToolGroups.Build);
 
                 // Only meaningful where there is a project to work in, which is
                 // the same condition as the rest of these.
-                registry.Register(sp.GetRequiredService<TaskCompleteTool>());
+                registry.Register(sp.GetRequiredService<TaskCompleteTool>(), ToolGroups.Build);
 
                 // Seeing what changed and committing it, and nothing else. No
                 // push, no reset - see BuildToolSettings.AllowCommit.
                 if (buildTools.AllowCommit)
                 {
-                    registry.Register(sp.GetRequiredService<GitStatusTool>());
-                    registry.Register(sp.GetRequiredService<GitCommitTool>());
+                    registry.Register(sp.GetRequiredService<GitStatusTool>(), ToolGroups.Build);
+                    registry.Register(sp.GetRequiredService<GitCommitTool>(), ToolGroups.Build);
                 }
             }
 

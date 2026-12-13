@@ -116,24 +116,48 @@ call 1:  load_duration 3.37 s     (cold load)      prompt_eval_count 11
 call 2:  load_duration 0.002 s    (still resident) prompt_eval_count 849
 ```
 
-## Still worth doing
+## The tool definitions, which were most of the prompt
 
-**The tool definitions are most of the prompt.** With the filesystem, search,
-Windows and browser MCP servers all connected, SNChat sends 61 tool definitions
-with every request, which the app's own log measures at 13,000–27,000 prompt
-tokens for a one-line question:
+With the filesystem, search, Windows and browser MCP servers all connected,
+SNChat used to send all 61 tool definitions with every request, which the app's
+own log measures at 13,000–27,000 prompt tokens for a one-line question:
 
 ```
 Sending request to Ollama: 1 messages, 61 tool(s)
 Response complete. Tokens: 26939 in, 1804 out
 ```
 
-Those are also the requests where Ollama's derived window jumped to the 19–20k
-bucket, and they took 23–33 s rather than 12–17. With `num_ctx` pinned the prefix
-is at least cached between turns now, so the cost falls on the first turn of a
-conversation rather than all of them — but it is still the largest single term in
-any request, and the tools switch is all-or-nothing. Per-conversation tool
-selection is the real answer and has not been written.
+Those were also the requests where Ollama's derived window jumped to the 19–20k
+bucket, and they took 23–33 s rather than 12–17. Pinning `num_ctx` made that
+prefix cacheable between turns, but it did not make it smaller: a new
+conversation still opened having spent most of the window advertising tools the
+question might have nothing to do with.
+
+So tools are now chosen per conversation. They are grouped — the built-in ones
+by what they do, an MCP server's by the server's own name — and the Tools button
+in the toolbar says what the current selection costs and opens a list to change
+it. Each group states its own price, because that is what the choice turns on:
+
+```
+Image search      1 tool · 120 tokens
+Build and Git     7 tools · 1.4k tokens
+Chrome DevTools   19 tools · 7.8k tokens
+```
+
+A new conversation starts with the built-in groups only. An MCP server's
+definitions are opted into, per conversation, or named in
+`Tools.DefaultToolGroups` to be on from the start. The choice is saved with the
+conversation for the same reason the system prompt is: reopening one should not
+quietly change what the model can do.
+
+Two things this also fixed. The context meter and the auto-compaction check
+disagreed — the gauge counted tool definitions and the thing acting on it did
+not. And compaction will no longer fire on a conversation too short to compact:
+it only removes messages, so when the window is full of tool definitions rather
+than history there is nothing for it to free, and it would have run every turn
+achieving nothing.
+
+## Still worth doing
 
 **Server settings this layer cannot reach.** None are currently set, and
 `OLLAMA_FLASH_ATTENTION` being off roughly doubles the KV cache:
@@ -211,5 +235,8 @@ answer is now accumulated in a `StringBuilder` and shown ten times a second.
 - `SNChat.Core/Models/AppSettings.cs` — `ProviderSettings`, where the defaults
   and the reasoning behind each of them live.
 - `SNChat.App/ViewModels/ChatViewModel.cs` — `RenderIntervalMs` and the
-  streaming redraw.
+  streaming redraw, the tool-group selection, and the compaction guard.
+- `SNChat.Core/Tools/ToolGroups.cs` and `ToolRegistry.cs` — the groups and what
+  each costs.
 - `SNChat.Tests/OllamaRequestOptionsTests.cs` — what goes over the wire.
+- `SNChat.Tests/ToolGroupTests.cs` — what a request carries and what it costs.

@@ -190,6 +190,7 @@ public class StorageService : IStorageService
             project = conversation.ProjectId,
             system_prompt = conversation.SystemPrompt,
             template = conversation.TemplateName,
+            tool_groups = conversation.ToolGroups,
             tags = conversation.Metadata.Tags,
             total_prompt_tokens = conversation.Metadata.TotalPromptTokens,
             total_completion_tokens = conversation.Metadata.TotalCompletionTokens,
@@ -276,6 +277,17 @@ public class StorageService : IStorageService
 
         if (frontmatter.ContainsKey("template"))
             conversation.TemplateName = frontmatter["template"]?.ToString() ?? string.Empty;
+
+        // Absent from anything saved before tools were chosen per conversation,
+        // which leaves the list empty and gets the defaults - not no tools,
+        // since an old conversation was saved with all of them.
+        if (frontmatter.ContainsKey("tool_groups") && frontmatter["tool_groups"] is List<object> toolGroups)
+        {
+            conversation.ToolGroups = toolGroups
+                .Select(g => g?.ToString() ?? string.Empty)
+                .Where(g => !string.IsNullOrWhiteSpace(g))
+                .ToList();
+        }
 
         // Absent from anything saved before projects existed, so it is read only
         // when present and otherwise leaves the conversation unattached.

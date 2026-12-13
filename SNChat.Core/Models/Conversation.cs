@@ -33,6 +33,19 @@ public class Conversation
 
     /// <summary>Which template supplied it, for the label in the toolbar.</summary>
     public string TemplateName { get; set; } = string.Empty;
+
+    /// <summary>
+    /// Which tool groups this conversation carries. Kept per conversation
+    /// because tool definitions are most of what a request sends - sixty-one of
+    /// them measured at thirteen to twenty-seven thousand prompt tokens - and
+    /// what a particular conversation needs is nothing like all of them.
+    ///
+    /// Saved so that reopening a conversation does not quietly change what the
+    /// model can do, the same reason the system prompt is saved. Absent from
+    /// anything written before this existed, which reads as "nothing chosen" and
+    /// gets the defaults rather than no tools at all.
+    /// </summary>
+    public List<string> ToolGroups { get; set; } = new();
     public List<Message> Messages { get; set; } = new();
     public ConversationMetadata Metadata { get; set; } = new();
     public string? FilePath { get; set; }
