@@ -307,14 +307,33 @@ public partial class ChatViewModel : ObservableObject
     /// the button. Distinguishing the two would mean storing "chosen nothing"
     /// separately from "chosen nothing yet", which is machinery for a case the
     /// switch beside it already covers.
+    ///
+    /// A selection written before a built-in group existed is brought up to date
+    /// first, and the conversation restamped - see <see cref="ToolGroupMigration"/>
+    /// for why that needs a version rather than just a comparison.
     /// </summary>
-    private void BuildToolGroupChoices(IReadOnlyCollection<string>? chosen)
+    private void BuildToolGroupChoices(Conversation? conversation)
     {
         var defaults = _settingsService.GetCachedSettings().Tools.DefaultToolGroups;
+        var groups = _toolRegistry.GetGroups();
+
+        IReadOnlyList<string>? chosen = conversation?.ToolGroups;
+
+        if (conversation != null)
+        {
+            var (migrated, version) = ToolGroupMigration.Apply(
+                conversation.ToolGroups, conversation.ToolGroupsVersion, groups, defaults);
+
+            // Written back so the conversation carries the result, and so the
+            // migration does not run again on the next open.
+            conversation.ToolGroups = migrated.ToList();
+            conversation.ToolGroupsVersion = version;
+            chosen = conversation.ToolGroups;
+        }
 
         ToolGroupChoices.Clear();
 
-        foreach (var group in _toolRegistry.GetGroups())
+        foreach (var group in groups)
         {
             var enabled = chosen is { Count: > 0 }
                 ? chosen.Contains(group.Name, StringComparer.OrdinalIgnoreCase)
@@ -1384,7 +1403,15 @@ public partial class ChatViewModel : ObservableObject
             // be the kind of chore that gets skipped until a reply is wrong.
             // Empty on the very first conversation of a session, which takes
             // the defaults instead.
+            //
+            // Inheriting is also how one stale selection used to spread: the
+            // list on screen seeds every conversation made after it, so a
+            // conversation created months after save_file shipped could still be
+            // carrying a list written before it existed. What is on screen has
+            // been migrated by now, so what is inherited is current - hence the
+            // stamp, which keeps the migration from running over it again.
             ToolGroups = EnabledToolGroups(),
+            ToolGroupsVersion = ToolGroupMigration.CurrentVersion,
             Metadata = new ConversationMetadata
             {
                 ModelName = CurrentModel,
@@ -1392,7 +1419,7 @@ public partial class ChatViewModel : ObservableObject
             }
         };
 
-        BuildToolGroupChoices(CurrentConversation.ToolGroups);
+        BuildToolGroupChoices(CurrentConversation);
 
         Messages.Clear();
         StreamingContent = string.Empty;
@@ -1701,7 +1728,7 @@ public partial class ChatViewModel : ObservableObject
 
         // And the tools it was being held under, for the same reason: reopening
         // a conversation should not quietly change what the model can do.
-        BuildToolGroupChoices(conversation.ToolGroups);
+        BuildToolGroupChoices(conversation);
 
         _logger.LogInformation("Loaded conversation: {Title} with {Count} messages",
             conversation.Title, conversation.Messages.Count);

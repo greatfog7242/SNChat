@@ -191,6 +191,7 @@ public class StorageService : IStorageService
             system_prompt = conversation.SystemPrompt,
             template = conversation.TemplateName,
             tool_groups = conversation.ToolGroups,
+            tool_groups_version = conversation.ToolGroupsVersion,
             tags = conversation.Metadata.Tags,
             total_prompt_tokens = conversation.Metadata.TotalPromptTokens,
             total_completion_tokens = conversation.Metadata.TotalCompletionTokens,
@@ -288,6 +289,12 @@ public class StorageService : IStorageService
                 .Where(g => !string.IsNullOrWhiteSpace(g))
                 .ToList();
         }
+
+        // Absent - and so zero - in anything written before built-in groups
+        // became versioned, which is what marks a selection as needing the
+        // migration in ToolGroupMigration.
+        if (frontmatter.ContainsKey("tool_groups_version"))
+            conversation.ToolGroupsVersion = Convert.ToInt32(frontmatter["tool_groups_version"]);
 
         // Absent from anything saved before projects existed, so it is read only
         // when present and otherwise leaves the conversation unattached.

@@ -1,4 +1,6 @@
-﻿namespace SNChat.Core.Models;
+﻿using System.Text.Json.Serialization;
+
+namespace SNChat.Core.Models;
 
 public class AppSettings
 {
@@ -91,7 +93,15 @@ public class FileToolSettings
     public static string DefaultSaveFolder => Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "SNChat");
 
-    /// <summary>The configured save folder, or the default when none is set.</summary>
+    /// <summary>
+    /// The configured save folder, or the default when none is set.
+    ///
+    /// Not serialized. A get-only property is written to settings.json and then
+    /// ignored on the way back in, which leaves a line in the file that looks
+    /// like configuration, cannot be configured, and goes stale the moment
+    /// SaveFolder changes.
+    /// </summary>
+    [JsonIgnore]
     public string EffectiveSaveFolder =>
         string.IsNullOrWhiteSpace(SaveFolder) ? DefaultSaveFolder : SaveFolder.Trim();
 }

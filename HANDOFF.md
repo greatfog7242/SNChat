@@ -518,6 +518,19 @@ definition naming MCP tools from a server that is not running — the `explorer`
 mostly MCP filesystem tools. Handed no tools, a model still answers, confidently and from
 nothing, and the parent has no way to tell that from a real finding.
 
+**A saved list of what is *on* cannot tell you what was deliberately off.** `tool_groups` in a
+conversation's frontmatter records the enabled groups, so a group missing from it is
+ambiguous — switched off on purpose, or not yet invented when the list was written. Adding
+`Files` hit the second case and the tool stayed invisible: every conversation that already
+had a selection never picked it up. Worse, a new conversation *inherits* the selection on
+screen (`ChatViewModel.cs:1406`), so one stale list seeded every conversation made after it —
+a conversation created at 22:38, well after `save_file` shipped, still sent 12 tools with
+`Files` absent, and the assistant correctly reported having no way to write a file. It read
+exactly like a permission bug and was not one. Fixed by versioning the list
+(`ToolGroupMigration`); the general rule is that an additive change to a stored *allow*-list
+needs a version from the day it ships, because by the time you need one the ambiguity is
+already on disk.
+
 **A capability that exists only in an optional tool group is a capability users experience
 as random.** "Save that to a file" worked some of the time and came back "I have no tool for
 writing files" the rest of it. Nothing was broken: writing a file needed the filesystem MCP
