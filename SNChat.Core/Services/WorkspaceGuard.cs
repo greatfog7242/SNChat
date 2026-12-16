@@ -1,24 +1,41 @@
-namespace SNChat.BuildTools;
+namespace SNChat.Core.Services;
 
 /// <summary>
-/// Decides whether the model is allowed to build in a given directory.
+/// Decides whether the model is allowed to touch a given directory.
 ///
-/// This is the whole security boundary for these tools, because a build runs
-/// the project's own scripts - MSBuild targets, build.gradle, pre-build events
-/// all execute arbitrary code. The model here reads web results and files from
-/// MCP servers, so text it has been fed can try to talk it into building
-/// something hostile. Confining it to directories the user named by hand means
-/// the worst such an attempt can do is rebuild a project they already trust.
+/// This is the whole security boundary for the tools that use it. For the build
+/// tools that is because a build runs the project's own scripts - MSBuild
+/// targets, build.gradle, pre-build events all execute arbitrary code. For
+/// save_file it is because writing a file can overwrite one. The model here
+/// reads web results and files from MCP servers, so text it has been fed can try
+/// to talk it into acting on something it should not. Confining it to
+/// directories the user named by hand means the worst such an attempt can do is
+/// land inside a folder they already trust.
 ///
 /// Nothing is allowed until roots are configured: an empty list turns the tools
 /// off rather than opening everything.
+///
+/// Lives in Core rather than beside the build tools because the containment
+/// logic is the part worth having exactly once - the separator check in
+/// <see cref="IsWithin"/> is subtle enough that a second copy would eventually
+/// be a second copy with a hole in it.
 /// </summary>
 public sealed class WorkspaceGuard
 {
     private readonly IReadOnlyList<string> _roots;
+    private readonly string _settingsLocation;
 
-    public WorkspaceGuard(IEnumerable<string> allowedRoots)
+    /// <param name="allowedRoots">Directories this guard permits, and everything beneath them.</param>
+    /// <param name="settingsLocation">
+    /// Where the user widens the list, named in <see cref="DenialMessage"/> so a
+    /// refused model reports somewhere real instead of retrying.
+    /// </param>
+    public WorkspaceGuard(
+        IEnumerable<string> allowedRoots,
+        string settingsLocation = "Settings - Build tools")
     {
+        _settingsLocation = settingsLocation;
+
         _roots = allowedRoots
             .Where(root => !string.IsNullOrWhiteSpace(root))
             .Select(Normalize)
@@ -111,7 +128,7 @@ public sealed class WorkspaceGuard
     /// <summary>Explains the refusal to the model, so it stops rather than retrying.</summary>
     public string DenialMessage(string path) => HasRoots
         ? $"'{path}' is outside the folders these tools may use. Allowed: " +
-          string.Join("; ", _roots) + ". Add more under Settings - Build tools."
-        : "No project folders have been allowed yet, so the build tools are off. " +
-          "Add the folders you want the assistant to build under Settings - Build tools.";
+          string.Join("; ", _roots) + $". Add more under {_settingsLocation}."
+        : "No folders have been allowed yet, so these tools are off. " +
+          $"Add the folders the assistant may use under {_settingsLocation}.";
 }

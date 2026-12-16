@@ -117,6 +117,29 @@ public partial class SettingsViewModel : ObservableObject
     [ObservableProperty]
     private string _scientificModePrompt = string.Empty;
 
+    // Saving files: where save_file may write, and whether it may replace
+    // anything already there.
+    [ObservableProperty]
+    private bool _filesEnabled = true;
+
+    [ObservableProperty]
+    private string _fileSaveFolder = string.Empty;
+
+    [ObservableProperty]
+    private string _fileAllowedRoots = string.Empty;
+
+    [ObservableProperty]
+    private bool _fileAllowOverwrite;
+
+    [ObservableProperty]
+    private int _fileMaxKilobytes = 2048;
+
+    /// <summary>
+    /// Shown greyed under the save folder box so an empty box is obviously a
+    /// real folder rather than nothing configured.
+    /// </summary>
+    public static string DefaultFileSaveFolder => FileToolSettings.DefaultSaveFolder;
+
     // Default Parameters
     [ObservableProperty]
     private double _defaultTemperature = 0.7;
@@ -395,6 +418,22 @@ public partial class SettingsViewModel : ObservableObject
     private static string ProjectRulesPath(Project project) =>
         Path.Combine(project.RootPath, RulesService.RulesFileName);
 
+    /// <summary>
+    /// One folder per line, from a text box, into a list.
+    ///
+    /// Blank lines and stray whitespace dropped: a trailing newline in the box
+    /// would otherwise become an empty root, and an empty root is a root that
+    /// matches nothing while still counting as configured - which for the build
+    /// tools means switching them on with nowhere to work.
+    /// </summary>
+    private static List<string> SplitRoots(string lines) =>
+        lines
+            .Split('\n')
+            .Select(line => line.Trim())
+            .Where(line => line.Length > 0)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+
     private string ReadRules(string path)
     {
         try
@@ -652,6 +691,12 @@ public partial class SettingsViewModel : ObservableObject
             DefaultProvider = settings.Defaults.DefaultProvider;
             DefaultModel = settings.Defaults.DefaultModel;
 
+            FilesEnabled = settings.Files.Enabled;
+            FileSaveFolder = settings.Files.SaveFolder;
+            FileAllowedRoots = string.Join(Environment.NewLine, settings.Files.AllowedRoots);
+            FileAllowOverwrite = settings.Files.AllowOverwrite;
+            FileMaxKilobytes = settings.Files.MaxBytes / 1024;
+
             BuildAllowedRoots = string.Join(Environment.NewLine, settings.BuildTools.AllowedRoots);
             BuildAllowTests = settings.BuildTools.AllowTests;
             BuildAllowRun = settings.BuildTools.AllowRun;
@@ -753,22 +798,23 @@ public partial class SettingsViewModel : ObservableObject
             settings.Defaults.DefaultProvider = DefaultProvider;
             settings.Defaults.DefaultModel = DefaultModel;
 
-            // Clamped rather than trusted: these come from a text box, and a
-            // threshold of 0 would compact after every single message while a
-            // window of 0 would leave the meter with nothing to measure against.
-            // Blank lines and stray whitespace dropped: a trailing newline in the
-            // box would otherwise become an empty root, and an empty root would
-            // be a root that matches nothing while still switching the tools on.
-            settings.BuildTools.AllowedRoots = BuildAllowedRoots
-                .Split('\n')
-                .Select(line => line.Trim())
-                .Where(line => line.Length > 0)
-                .Distinct(StringComparer.OrdinalIgnoreCase)
-                .ToList();
+            settings.BuildTools.AllowedRoots = SplitRoots(BuildAllowedRoots);
+
+            settings.Files.Enabled = FilesEnabled;
+            settings.Files.SaveFolder = FileSaveFolder.Trim();
+            settings.Files.AllowedRoots = SplitRoots(FileAllowedRoots);
+            settings.Files.AllowOverwrite = FileAllowOverwrite;
+
+            // Clamped for the same reason as the rest: zero here would refuse
+            // every save, including the empty file the box seems to describe.
+            settings.Files.MaxBytes = Math.Clamp(FileMaxKilobytes, 1, 64 * 1024) * 1024;
 
             settings.BuildTools.AllowTests = BuildAllowTests;
             settings.BuildTools.AllowRun = BuildAllowRun;
             settings.BuildTools.AllowCommit = BuildAllowCommit;
+
+            // Clamped rather than trusted: these come from a text box, and a
+            // limit of 0 would stop a build before the compiler had started.
             settings.BuildTools.TimeoutSeconds = Math.Clamp(BuildTimeoutSeconds, 10, 3600);
             settings.BuildTools.RunTimeoutSeconds = Math.Clamp(BuildRunTimeoutSeconds, 5, 3600);
 
@@ -871,6 +917,11 @@ public partial class SettingsViewModel : ObservableObject
     partial void OnDefaultTopPChanged(double value) => HasUnsavedChanges = true;
     partial void OnDefaultProviderChanged(string value) => HasUnsavedChanges = true;
     partial void OnDefaultModelChanged(string value) => HasUnsavedChanges = true;
+    partial void OnFilesEnabledChanged(bool value) => HasUnsavedChanges = true;
+    partial void OnFileSaveFolderChanged(string value) => HasUnsavedChanges = true;
+    partial void OnFileAllowedRootsChanged(string value) => HasUnsavedChanges = true;
+    partial void OnFileAllowOverwriteChanged(bool value) => HasUnsavedChanges = true;
+    partial void OnFileMaxKilobytesChanged(int value) => HasUnsavedChanges = true;
     partial void OnBuildAllowedRootsChanged(string value) => HasUnsavedChanges = true;
     partial void OnBuildAllowTestsChanged(bool value) => HasUnsavedChanges = true;
     partial void OnBuildAllowRunChanged(bool value) => HasUnsavedChanges = true;

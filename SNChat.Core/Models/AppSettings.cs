@@ -23,6 +23,77 @@ public class AppSettings
     public BuildToolSettings BuildTools { get; set; } = new();
     public WindowsSystemSettings WindowsSystem { get; set; } = new();
     public BrowserSettings Browser { get; set; } = new();
+    public FileToolSettings Files { get; set; } = new();
+}
+
+/// <summary>
+/// Where the assistant may save a file when asked to write one down.
+///
+/// This exists because "save that to a file" was a coin toss. The only way to
+/// write anything was a filesystem MCP server, whose tools a new conversation
+/// does not carry - <see cref="ToolSettings.DefaultToolGroups"/> is empty by
+/// design - so the same request succeeded when that group happened to be on and
+/// came back "I have no tool for writing files" when it was not. A built-in
+/// save_file in a built-in group is in the prompt every time, in every mode.
+///
+/// Unlike <see cref="BuildToolSettings"/> this is on from the start, because an
+/// empty list here would reproduce the problem it was added to fix. What makes
+/// that acceptable is <see cref="SaveFolder"/>: the default is one folder that
+/// exists for this, not the whole disk, and the tool can only ever write inside
+/// the roots listed here.
+/// </summary>
+public class FileToolSettings
+{
+    /// <summary>
+    /// Whether save_file is offered at all. On by default; turning it off
+    /// unregisters the tool rather than leaving it to refuse, so it costs
+    /// nothing in the prompt either.
+    /// </summary>
+    public bool Enabled { get; set; } = true;
+
+    /// <summary>
+    /// The folder a save lands in when the model gives a bare filename, and the
+    /// first of the allowed roots. Empty - the default - means
+    /// <see cref="DefaultSaveFolder"/>.
+    ///
+    /// A folder of its own rather than Documents itself, so that what the
+    /// assistant wrote is separable at a glance from what the user did.
+    /// </summary>
+    public string SaveFolder { get; set; } = string.Empty;
+
+    /// <summary>
+    /// Further folders the assistant may save into, for the case where the file
+    /// is wanted somewhere it will actually be used. The active project's root
+    /// counts as allowed without being listed here, the same way the build tools
+    /// treat it.
+    /// </summary>
+    public List<string> AllowedRoots { get; set; } = new();
+
+    /// <summary>
+    /// Whether an existing file may be replaced.
+    ///
+    /// Off, and the one setting here worth defaulting to off. Writing a new file
+    /// costs nothing; replacing one discards whatever it held, with no undo and
+    /// no copy in the recycle bin. With this on the model must still pass
+    /// overwrite explicitly, so a save that lands on an existing name by
+    /// accident is still refused - this decides whether it may ask.
+    /// </summary>
+    public bool AllowOverwrite { get; set; } = false;
+
+    /// <summary>
+    /// Largest file the model may write, in bytes. A guard against a loop that
+    /// repeats itself for the whole token budget rather than against malice;
+    /// generous enough that no honest document hits it.
+    /// </summary>
+    public int MaxBytes { get; set; } = 2 * 1024 * 1024;
+
+    /// <summary><c>Documents\SNChat</c>, used when <see cref="SaveFolder"/> is blank.</summary>
+    public static string DefaultSaveFolder => Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "SNChat");
+
+    /// <summary>The configured save folder, or the default when none is set.</summary>
+    public string EffectiveSaveFolder =>
+        string.IsNullOrWhiteSpace(SaveFolder) ? DefaultSaveFolder : SaveFolder.Trim();
 }
 
 /// <summary>

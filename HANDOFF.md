@@ -38,11 +38,25 @@ Working branch `cache-search-images`. **Four commits ahead of origin** — push 
 
 ## Uncommitted work in the tree
 
-Nothing. All 363 tests pass and the app launches with `run_subagent` registered.
+Two probe scripts that are not part of any commit: `OLLAMA_PORT_EXHAUSTION.md` and
+`SNChat.Tests/probe_two_images.py`.
 
-**`publish\SNChat.App.exe` is from 16:10 and predates subagents.** It has the git tools and
-both loop fixes, so an unattended run works; it just has no `run_subagent`. Republish to
-try delegation from the app.
+**469 tests pass** excluding the integration suites and the real-model probe — those spawn
+`npx` servers and call Ollama, and one of them hangs rather than failing, so a bare
+`dotnet test` does not finish. Run them by name when they are what you are changing:
+
+```bash
+dotnet test SNChat.Tests/SNChat.Tests.csproj \
+  --filter "FullyQualifiedName!~IntegrationTests&FullyQualifiedName!~AutonomousRunProbe"
+```
+
+**`publish\SNChat.App.exe` is current as of 2026-12-15 21:55** and includes `save_file`;
+verified by launching it and finding `Registered tool: save_file in Files` in the log.
+
+**Read the log by write time, not by name.** Serilog rolls by size as well as by date, so
+today's newest file can be `snchat-20261215_001.log` while `snchat-20261215.log` sits stale.
+`ReadAppLogTool.NewestLog()` gets this right; reading the folder by hand is how you end up
+convinced a feature did not register.
 
 ## Where to pick up
 
@@ -144,6 +158,7 @@ the real thing, because more than one bug this week survived a green build.
 | Autonomous loop end-to-end | **Verified** — a real unattended run against the 27B local model fixed two deliberate bugs and called `task_complete` |
 | Subagent wiring (`run_subagent`) | **Verified** — the app starts with no DI cycle, the tool registers, the defaults seed and round-trip |
 | **A model actually delegating** | **NEVER RUN.** All 22 subagent tests use a stub provider. Whether a 27B model writes a usable self-contained task is unknown |
+| `save_file` | **Verified** by 20 tests against real temp folders — containment, `..`, overwrite gates, byte limit. **A model actually calling it has not been run**; the tool is registered and the app builds |
 
 Test count is **363 passing** at the subagents commit. If your count is lower, check you are
 on that commit before assuming you broke something.
@@ -502,6 +517,17 @@ The marker goes first so a half-failed seed does not duplicate on the next run.
 definition naming MCP tools from a server that is not running — the `explorer` default is
 mostly MCP filesystem tools. Handed no tools, a model still answers, confidently and from
 nothing, and the parent has no way to tell that from a real finding.
+
+**A capability that exists only in an optional tool group is a capability users experience
+as random.** "Save that to a file" worked some of the time and came back "I have no tool for
+writing files" the rest of it. Nothing was broken: writing a file needed the filesystem MCP
+server, `ToolSettings.DefaultToolGroups` is empty by design, so the answer depended on
+whether that group happened to be ticked in a picker the user had no reason to connect to
+the request. Grouping tools to save context was right; leaving *every* write behind a group
+was not. The fix is `save_file` in `SNChat.FileTools` — one built-in tool, in the built-in
+`ToolGroups.Files`, so it is in the prompt for every conversation and every mode. Worth
+generalising: before putting a tool in an optional group, ask whether a user would be able to
+tell why it was missing.
 
 #### From 2026-09-05/06 (context meter, build tools, tool arguments)
 

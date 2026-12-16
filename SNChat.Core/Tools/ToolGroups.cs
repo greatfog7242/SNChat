@@ -25,6 +25,14 @@ public static class ToolGroups
     public const string Build = "Build and Git";
 
     /// <summary>
+    /// Writing a file down. One tool, so it is cheap to carry, and built-in so
+    /// that every conversation carries it: "save that to a file" is asked in
+    /// Chat and Scientific as readily as in Coding, and before this it only
+    /// worked when a filesystem MCP server's group happened to be switched on.
+    /// </summary>
+    public const string Files = "Files";
+
+    /// <summary>
     /// Where a tool registered without a group lands. Nothing in the app does
     /// that - it is for tests and for anything added later that has not been
     /// classified, which should still reach the model rather than vanish.

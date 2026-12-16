@@ -644,6 +644,65 @@
             </TabItem>
 
             <!-- Build tools: lets the model compile and test local projects -->
+            <!-- Files: where the assistant may save what it has written -->
+            <TabItem Header="Files">
+                <ScrollViewer VerticalScrollBarVisibility="Auto">
+                    <StackPanel Margin="20">
+                        <TextBlock Text="Saving Files" FontSize="16" FontWeight="SemiBold" Margin="0,0,0,8"/>
+                        <TextBlock TextWrapping="Wrap" FontSize="12" Foreground="#666666" Margin="0,0,0,12"
+                                   Text="Lets the assistant write what it has produced to a file when you ask it to - a document, some code, a transcript. Available in every conversation and in all three modes, so &quot;save that to a file&quot; works the same whether you are in Chat, Coding or Scientific."/>
+
+                        <CheckBox Content="Let the assistant save files"
+                                  IsChecked="{Binding FilesEnabled}"
+                                  Margin="0,0,0,4"/>
+                        <TextBlock Text="On by default. Turning it off removes the tool entirely, so the assistant will say it cannot write files rather than being refused one save at a time."
+                                   FontSize="11" Foreground="#666666" TextWrapping="Wrap" Margin="20,0,0,15"/>
+
+                        <TextBlock Text="Save folder:" Margin="0,0,0,2"/>
+                        <TextBox Text="{Binding FileSaveFolder, UpdateSourceTrigger=PropertyChanged}"
+                                 Margin="0,0,0,4"/>
+                        <TextBlock TextWrapping="Wrap" FontSize="11" Foreground="#666666" Margin="0,0,0,4">
+                            <Run Text="Where a file goes when the assistant gives only a filename. Leave empty for the default:"/>
+                            <Run Text="{Binding Source={x:Static viewmodels:SettingsViewModel.DefaultFileSaveFolder}, Mode=OneWay}"
+                                 FontFamily="Consolas, Courier New, monospace"/>
+                        </TextBlock>
+                        <TextBlock Text="A folder of its own rather than Documents itself, so what the assistant wrote stays separable from what you did. It is created the first time something is saved."
+                                   FontSize="11" Foreground="#666666" TextWrapping="Wrap" Margin="0,0,0,15"/>
+
+                        <TextBlock Text="Other folders it may save into (one per line):" Margin="0,0,0,2"/>
+                        <TextBox Text="{Binding FileAllowedRoots, UpdateSourceTrigger=PropertyChanged}"
+                                 AcceptsReturn="True"
+                                 TextWrapping="NoWrap"
+                                 MinHeight="60"
+                                 MaxHeight="140"
+                                 VerticalScrollBarVisibility="Auto"
+                                 HorizontalScrollBarVisibility="Auto"
+                                 FontFamily="Consolas, Courier New, monospace"
+                                 Padding="6,4"
+                                 Margin="0,0,0,4"/>
+                        <TextBlock TextWrapping="Wrap" FontSize="11" Foreground="#666666" Margin="0,0,0,15"
+                                   Text="For when the file is wanted where it will actually be used. Everything inside a listed folder is included, and a save anywhere else is refused. The project selected in the toolbar counts as allowed without being listed here - choosing it is already the act of pointing the assistant at a folder."/>
+
+                        <CheckBox Content="Allow replacing files that already exist"
+                                  IsChecked="{Binding FileAllowOverwrite}"
+                                  Margin="0,0,0,4"/>
+                        <TextBlock Text="Off by default, and the one here worth leaving off. Writing a new file costs nothing; replacing one discards what it held, with no undo and nothing in the recycle bin. Even with this on the assistant has to ask for a replacement explicitly, so a save that lands on an existing name by accident is still refused."
+                                   FontSize="11" Foreground="#666666" TextWrapping="Wrap" Margin="20,0,0,15"/>
+
+                        <TextBlock Text="Largest file it may write (KB):" Margin="0,0,0,2"/>
+                        <TextBox Text="{Binding FileMaxKilobytes, UpdateSourceTrigger=PropertyChanged}"
+                                 Width="200"
+                                 HorizontalAlignment="Left"
+                                 Margin="0,0,0,4"/>
+                        <TextBlock Text="A guard against a model that starts repeating itself rather than against anything deliberate. No ordinary document comes close."
+                                   FontSize="11" Foreground="#666666" TextWrapping="Wrap" Margin="0,0,0,15"/>
+
+                        <TextBlock TextWrapping="Wrap" FontSize="11" Foreground="#999999"
+                                   Text="Text files only. This cannot read files, list folders or delete anything - for working through a tree of files, connect a filesystem MCP server under Search. Changes here take effect after a restart."/>
+                    </StackPanel>
+                </ScrollViewer>
+            </TabItem>
+
             <TabItem Header="Build tools">
                 <ScrollViewer VerticalScrollBarVisibility="Auto">
                     <StackPanel Margin="20">

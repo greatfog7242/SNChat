@@ -106,7 +106,16 @@ public class SettingsService
         await File.WriteAllTextAsync(_settingsPath, json);
     }
 
-    public AppSettings GetCachedSettings()
+    /// <summary>
+    /// What the tools read, since they are built once at startup and cannot
+    /// await a load mid-call. Defaults until something has been loaded.
+    ///
+    /// Virtual so a test can supply a fixture: the settings file is a real one
+    /// under AppData, and a tool whose permission boundary comes from settings
+    /// cannot be tested honestly against whatever the developer happens to have
+    /// configured.
+    /// </summary>
+    public virtual AppSettings GetCachedSettings()
     {
         return _cachedSettings ?? new AppSettings();
     }

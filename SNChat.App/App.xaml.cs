@@ -17,6 +17,7 @@ using SNChat.LLM.Services;
 using SNChat.LLM.Tools;
 using SNChat.BuildTools;
 using SNChat.Core.Tools;
+using SNChat.FileTools;
 using SNChat.WebTools;
 using SNChat.WebTools.ImageSources;
 using SNChat.WebTools.WebSources;
@@ -191,6 +192,10 @@ public partial class App : Application
         services.AddSingleton<GitStatusTool>();
         services.AddSingleton<GitCommitTool>();
 
+        // Writing a file down, which until now only a filesystem MCP server
+        // could do - and only when its group was switched on. See FileToolSettings.
+        services.AddSingleton<SaveFileTool>();
+
         // Skills: prompt templates the user has marked invocable.
         services.AddSingleton<ListSkillsTool>();
         services.AddSingleton<UseSkillTool>();
@@ -205,6 +210,7 @@ public partial class App : Application
         services.AddSingleton<IToolRegistry>(sp =>
         {
             var registry = new ToolRegistry(sp.GetRequiredService<ILogger<ToolRegistry>>());
+            var settings = sp.GetRequiredService<SettingsService>().GetCachedSettings();
 
             // WebSearchTool stays unregistered. Its backends are gone - Bing's
             // API retired in 2025, Google's Custom Search JSON API is closed to
@@ -226,6 +232,15 @@ public partial class App : Application
             // nothing, and it is how the assistant finds out why one of its own
             // calls was refused.
             registry.Register(sp.GetRequiredService<ReadAppLogTool>(), ToolGroups.Diagnostics);
+
+            // Saving a file, offered in every conversation and so under every
+            // mode. Unlike the build tools this needs no folder configured
+            // first: there is always a save folder, defaulting to Documents\SNChat.
+            // Gating it on configuration would recreate the problem it fixes -
+            // "save that to a file" failing for a reason nothing on screen
+            // explains. One tool definition, and the switch is in Settings.
+            if (settings.Files.Enabled)
+                registry.Register(sp.GetRequiredService<SaveFileTool>(), ToolGroups.Files);
 
             // Delegation, offered only when there is somebody to delegate to.
             // Its description lists the available agents, so registering it with
@@ -254,7 +269,7 @@ public partial class App : Application
             //
             // Decided once at startup, so adding the first project needs a
             // restart before the tools appear. The Settings tab says so.
-            var buildTools = sp.GetRequiredService<SettingsService>().GetCachedSettings().BuildTools;
+            var buildTools = settings.BuildTools;
             var hasSomewhereToWork = buildTools.AllowedRoots.Count > 0
                                      || sp.GetRequiredService<ProjectService>().HasAnyProjects();
 

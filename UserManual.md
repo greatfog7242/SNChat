@@ -22,6 +22,7 @@ This assumes you have never used a tool like this. It does not assume you know w
 10. [When it goes wrong](#10-when-it-goes-wrong)
 11. [Where everything is kept](#11-where-everything-is-kept)
 12. [Reference: every tool it has](#12-reference-every-tool-it-has)
+13. [Asking it to save something to a file](#13-asking-it-to-save-something-to-a-file)
 
 ---
 
@@ -416,6 +417,9 @@ The **Mode:** box in the toolbar picks between three standing instructions — C
 Scientific — for how it should answer. Use **Coding** for this kind of work. Reword them
 under **Settings → Modes**.
 
+Mode changes only *how it answers*. It does not change which tools it has: saving a file,
+searching, and everything else work the same in all three. See [§13](#13-asking-it-to-save-something-to-a-file).
+
 ---
 
 ## 7. Skills: saving instructions you reuse
@@ -724,6 +728,12 @@ is off by default. Each takes an `action` saying which of its jobs to do
 Ending a process or moving a service needs both a switch in Settings **and** a yes to a
 dialog naming the exact process or service, every time. See `WINDOWS_MCP_INTEGRATION.md`.
 
+**Saving a file** — always available, in every mode
+
+| Tool | Does |
+|---|---|
+| `save_file` | Writes text to a file. The one write tool that is always there; see [§13](#13-asking-it-to-save-something-to-a-file) |
+
 **Other**
 
 | Tool | Does |
@@ -732,6 +742,50 @@ dialog naming the exact process or service, every time. See `WINDOWS_MCP_INTEGRA
 | `list_skills`, `use_skill` | Your skills (§7) |
 | `image_search` | Finds pictures |
 | `searxng_web_search`, `web_url_read` | Web search and page reading, if an MCP search server is configured |
+
+---
+
+## 13. Asking it to save something to a file
+
+"Save that to a file" used to be a coin toss. The only way to write anything was the
+filesystem MCP server, and a new conversation does not carry that server's tools until you
+tick its group in the tool picker — so the same request succeeded sometimes and came back
+*"I don't have a tool for writing files"* the rest of the time, with nothing on screen to
+explain the difference.
+
+`save_file` is built in to fix that. It is in every conversation and under all three modes,
+so asking in **Chat** or **Scientific** works exactly as it does in **Coding**.
+
+### Where it saves
+
+| You say | It writes to |
+|---|---|
+| "save it as notes.md" | `Documents\SNChat\notes.md` |
+| "save it to D:\reports\q3.md" | there, if `D:\reports` is allowed |
+| "save it in the project" | the project folder selected in the toolbar |
+
+A bare filename goes to the save folder — `Documents\SNChat` unless you change it. Anywhere
+else has to be allowed first, under **Settings → Files**, with one exception: the project
+picked in the toolbar counts without being listed, since choosing it is already the act of
+pointing the assistant at a folder.
+
+### What it will not do
+
+- **Replace an existing file.** Off by default. Turn it on under **Settings → Files**, and
+  even then the assistant has to ask for that specific file to be replaced — so a save that
+  lands on a name already in use is still refused rather than quietly destroying it. There is
+  no undo and nothing goes to the recycle bin.
+- **Write outside the allowed folders.** Including by way of `..` — the path is resolved
+  before it is checked, so it is judged by where it lands rather than how it is spelt.
+- **Read, list or delete anything.** It writes one file and does nothing else. For working
+  through a tree of files, connect a filesystem MCP server.
+- **Write binary.** Text only.
+
+### If it still says it cannot
+
+Check **Settings → Files** — the switch at the top turns the tool off entirely, and with it
+off the assistant is not refused one save at a time, it simply has no such tool. Changes
+there take effect after a restart.
 
 ---
 

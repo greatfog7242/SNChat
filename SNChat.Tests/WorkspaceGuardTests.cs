@@ -1,10 +1,11 @@
-using SNChat.BuildTools;
+using SNChat.Core.Services;
 
 namespace SNChat.Tests;
 
 /// <summary>
-/// The guard is the whole security boundary for the build tools: a build runs
-/// the project's own scripts, and this decides which projects those can be. The
+/// The guard is the whole security boundary for the build and file tools: a
+/// build runs the project's own scripts, a save overwrites a file, and this
+/// decides which folders either can happen in. The
 /// model is fed web results and files from MCP servers, so the paths reaching it
 /// are not always ones the user chose.
 /// </summary>
